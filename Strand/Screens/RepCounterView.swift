@@ -7,9 +7,10 @@ import WhoopProtocol
 
 /// Reads the gyro half of each 100 Hz motion frame while the rep counter screen is open. With
 /// automatic sets on it finds each set by itself (`RepSetDetector`); a set started by hand can be
-/// marked rep by rep, which teaches the counter that exercise. Both counts are experimental. Raw
-/// motion is not stored; only the per-exercise settings, the movement signatures and the finished sets
-/// are kept.
+/// marked rep by rep, which teaches the counter that exercise. Both counts are experimental. While
+/// the screen is open the raw motion is also kept as a "Gym" raw-data session, with a start and an end
+/// marker around every set naming its exercise, reps and weight, so it can be exported from the Raw
+/// Data Collector as labelled training data.
 @MainActor
 final class RepCounterLive: ObservableObject {
     struct SetResult: Identifiable {
@@ -91,6 +92,26 @@ final class RepCounterLive: ObservableObject {
     private var lastRecordId: UUID?
     private var lastDetected: RepSetDetector.DetectedSet?
 
+    /// The raw-data session the motion is being kept in, and whether this screen opened it.
+    @Published private(set) var recordingId: String?
+    private var ownsRecording = false
+    /// When the running set began, on the phone clock.
+    private var setStartedAt: Date?
+    /// Sets marked in the current recording, numbering the marker pairs.
+    private var recordedSets = 0
+    /// The marker pair of the last set and its session, so moving that set to another exercise
+    /// relabels them too, even after the screen was left and the session closed.
+    private var lastMarkers: (sessionId: String, number: Int, start: RawDataSessionStore.Event,
+                              end: RawDataSessionStore.Event)?
+    /// Strap time (unix seconds) of the last motion frame, so automatic set markers sit on the
+    /// samples' own clock rather than on when the phone happened to receive them.
+    private var lastFrameTs: Int?
+    /// Comment the rep counter gives the sessions it opens.
+    private static let recordingComment = "Gym"
+    /// Id of the session the rep counter opened, kept across launches so a session left open by a
+    /// closed app is still known as its own. A comment can be edited, so it is not proof of ownership.
+    private static let ownedSessionKey = "repCounter.recordingSession.v1"
+
     /// Degrees per second per raw count.
     private static let gyroScale = 2000.0 / 32768.0
     /// A set longer than this stops taking samples, so the buffer stays bounded.
@@ -139,6 +160,7 @@ final class RepCounterLive: ObservableObject {
         lastLearning = .none
         notice = nil
         isCounting = true
+        setStartedAt = Date()
     }
 
     /// The wearer finished one repetition.
@@ -191,6 +213,8 @@ final class RepCounterLive: ObservableObject {
             if let exercise { RepSetStore.setLastWeight(weightKg, for: exercise.id) }
             lastSetEnd = Date()
         }
+        markSet(from: setStartedAt, to: Date(), exercise: exercise, reps: reps, marked: marks,
+                weight: weightKg, automatic: false)
         lastRecordId = nil
         lastDetected = nil
     }
@@ -200,6 +224,7 @@ final class RepCounterLive: ObservableObject {
         guard isListening || isCounting else { return }
         guard !isCounting || secondsReceived < Self.maxSeconds else { return }
         guard let columns = Whoop5RawImu.rawColumns(frame), columns.count >= 600 else { return }
+        lastFrameTs = Whoop5RawImu.baseTs(frame)
         framesReceived += 1
         var sx = [Double](repeating: 0, count: 100)
         var sy = [Double](repeating: 0, count: 100)
@@ -246,6 +271,10 @@ final class RepCounterLive: ObservableObject {
         guard let event else { return }
         switch event {
         case .started(let count):
+            // The detector keeps the set from its lead-in, so the set began that many samples before
+            // the end of the frame just fed (each frame is one second starting at its strap time).
+            let frameEnd = lastFrameTs.map { Date(timeIntervalSince1970: Double($0 + 1)) } ?? Date()
+            setStartedAt = frameEnd.addingTimeInterval(-Double(detector.openSet.gx.count) / 100)
             isAutoCounting = true
             reps = count
             marks = 0
@@ -295,6 +324,10 @@ final class RepCounterLive: ObservableObject {
         RepSetStore.append(stored)
         lastRecordId = stored.id
         lastDetected = set
+        if let start = setStartedAt {
+            markSet(from: start, to: start.addingTimeInterval(Double(set.seconds)), exercise: target,
+                    reps: set.reps, marked: 0, weight: weight, automatic: true)
+        }
         if found != .unfamiliar, let target {
             RepSignatureStore.learn(exerciseId: target.id, from: set)
             RepSetStore.setLastWeight(weight, for: target.id)
@@ -315,11 +348,82 @@ final class RepCounterLive: ObservableObject {
         let weight = chosen.map { RepSetStore.lastWeight(for: $0.id) } ?? 0
         RepSetStore.reassign(id: id, to: chosen, weightKg: weight)
         if let chosen { RepSignatureStore.learn(exerciseId: chosen.id, from: set, replace: true) }
+        if let markers = lastMarkers {
+            let text = Self.markerText(number: markers.number, exercise: chosen, reps: set.reps, marked: 0,
+                                       weight: weight, automatic: true)
+            for marker in [markers.start, markers.end] {
+                guard let markerId = marker.markerId, let type = marker.markerType else { continue }
+                recordings.updateMarker(sessionId: markers.sessionId, markerId: markerId,
+                                        at: Date(timeIntervalSince1970: Double(marker.atMs) / 1_000),
+                                        type: type, text: text)
+            }
+        }
         if !sets.isEmpty {
             sets[0] = SetResult(name: chosen?.name ?? "", reps: set.reps, marked: 0, seconds: set.seconds)
         }
         exercise = chosen
         notice = nil
+    }
+
+    // MARK: Recording
+
+    private var recordings: RawDataSessionStore { .shared }
+
+    /// Keep the raw motion while the screen listens. Joins the session already open for this strap (one
+    /// the Raw Data Collector is recording, or one left open across an app restart) and closes it later
+    /// only if the rep counter opened it (its id is remembered); otherwise opens a new session named
+    /// "Gym". A session open for another strap is left alone and nothing is recorded.
+    func startRecording(deviceId: String) {
+        guard recordingId == nil else { return }
+        if let active = recordings.active {
+            guard active.deviceId == deviceId else { return }
+            recordingId = active.id
+            ownsRecording = active.id == UserDefaults.standard.string(forKey: Self.ownedSessionKey)
+            // Carry on the set numbering of a session joined again.
+            recordedSets = active.events.compactMap { event -> Int? in
+                guard event.kind == "marker", let text = event.text, text.hasPrefix("set=") else { return nil }
+                return Int(text.dropFirst(4).prefix { $0.isNumber }).map { min($0, 1_000_000) }
+            }.max() ?? 0
+            return
+        }
+        guard let session = recordings.start(deviceId: deviceId) else { return }
+        recordings.setComment(Self.recordingComment, sessionId: session.id)
+        UserDefaults.standard.set(session.id, forKey: Self.ownedSessionKey)
+        recordingId = session.id
+        ownsRecording = true
+        recordedSets = 0
+    }
+
+    /// Close the session if it is the rep counter's own. Returns false when it joined someone else's
+    /// session, whose motion stream must then stay on after the screen closes.
+    @discardableResult
+    func stopRecording() -> Bool {
+        let ownsStream = recordingId == nil || ownsRecording
+        if recordingId != nil, ownsRecording { recordings.stop() }
+        recordingId = nil
+        ownsRecording = false
+        return ownsStream
+    }
+
+    /// One start and one end marker around a finished set.
+    private func markSet(from start: Date?, to end: Date, exercise: LibraryExercise?, reps: Int, marked: Int,
+                         weight: Double, automatic: Bool) {
+        guard let recordingId, let start else { return }
+        recordedSets += 1
+        let text = Self.markerText(number: recordedSets, exercise: exercise, reps: reps, marked: marked,
+                                   weight: weight, automatic: automatic)
+        guard let first = recordings.addMarker(sessionId: recordingId, at: start, type: "start", text: text),
+              let last = recordings.addMarker(sessionId: recordingId, at: end, type: "end", text: text) else { return }
+        lastMarkers = (recordingId, recordedSets, first, last)
+    }
+
+    /// Machine-readable label for a set, the same on its start and end marker.
+    static func markerText(number: Int, exercise: LibraryExercise?, reps: Int, marked: Int, weight: Double,
+                           automatic: Bool) -> String {
+        let kg = weight.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)
+            .locale(Locale(identifier: "en_US_POSIX")))
+        return "set=\(number);mode=\(automatic ? "auto" : "manual");exercise=\(exercise?.id ?? "");"
+            + "name=\(exercise?.name ?? "");reps=\(reps);marked=\(marked);kg=\(kg)"
     }
 
     /// The notice was wrong or has been read.
@@ -397,9 +501,10 @@ struct RepCounterView: View {
         }
         .onDisappear {
             if counter.isCounting { counter.finish() }
+            let ownsStream = counter.stopRecording()
             if counter.isListening {
                 counter.stopListening()
-                Task { await model.ble.stopGroundTruthRawCapture() }
+                if ownsStream { Task { await model.ble.stopGroundTruthRawCapture() } }
             }
         }
     }
@@ -676,6 +781,12 @@ struct RepCounterView: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 4)
+            if counter.recordingId != nil {
+                Text("Motion is saved while this screen is open, with each set marked. Export it from Test Centre, Raw Data Collector.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(SummaryStyle.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if showsMotion {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Elevation")
@@ -759,10 +870,14 @@ struct RepCounterView: View {
     private func listen() {
         guard live.connected, live.encryptedBond, !counter.isListening else { return }
         startFailed = false
-        guard model.ble.startGroundTruthRawCapture(sessionId: "rep-counter") else {
+        // A Raw Data Collector session already streaming motion is joined rather than refused.
+        guard model.ble.startGroundTruthRawCapture(sessionId: "rep-counter")
+                || RawDataSessionStore.shared.active?.deviceId == model.ble.deviceId else {
             startFailed = true
             return
         }
+        // Only a WHOOP 5/MG sends the motion the recording keeps.
+        if model.ble.isWhoop5 { counter.startRecording(deviceId: model.ble.deviceId) }
         counter.startListening()
     }
 

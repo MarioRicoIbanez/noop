@@ -382,6 +382,11 @@ final class Collector {
         rawCapture.open(at: monotonic(), duration: seconds)
     }
 
+    /// Live WHOOP 5/MG frames never pass through `ingest` (only the offload does), so BLEManager hands
+    /// them here for any open raw-data session. The store dedupes by strap second, so a frame later
+    /// replayed by the offload is not written twice.
+    func recordLiveImu(_ frame: [UInt8]) { recordGroundTruthImu(frame) }
+
     private func recordGroundTruthImu(_ frame: [UInt8]) {
         _ = ImuSessionFileStore.shared.append(deviceId: deviceId, frame: frame,
             receivedAtMs: Int64(Date().timeIntervalSince1970 * 1_000))

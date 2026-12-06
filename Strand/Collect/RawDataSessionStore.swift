@@ -30,6 +30,10 @@ final class RawDataSessionStore: ObservableObject {
         var active: Bool { endedAtMs == nil }
     }
 
+    /// The one store the app screens share, so a session the rep counter opens shows up live in the
+    /// Raw Data Collector and the other way round.
+    static let shared = RawDataSessionStore()
+
     @Published private(set) var sessions: [Session] = []
     var active: Session? { sessions.first(where: \.active) }
 

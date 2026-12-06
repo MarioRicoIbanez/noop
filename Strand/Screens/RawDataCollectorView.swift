@@ -6,7 +6,7 @@ import WhoopStore
 struct RawDataCollectorView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var live: LiveState
-    @StateObject private var store = RawDataSessionStore()
+    @ObservedObject private var store = RawDataSessionStore.shared
 
     @State private var exportingId: String?
     @State private var deleteCandidate: RawDataSessionStore.Session?

@@ -7555,8 +7555,13 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
                     // BEFORE the offload branch so it catches the burst; no-op unless capture is on.
                     puffinDeepBufferLog.appendIfDeepBuffer(frame: frame, char: characteristic.uuid, isOffload: isOffload)
                     stopUnexpectedRealtimeImu(frame, isOffload: isOffload)
-                    // Live 5/MG frames skip the Collector, so the motion screen takes its copy here.
-                    if !isOffload { RepCounterLive.shared.ingest(frame: frame) }
+                    // Live 5/MG frames skip the Collector, so the motion screen and any open raw-data
+                    // session take their copies here, once the frame's CRCs check out (the IMU store
+                    // keeps the first copy of each strap second, so a damaged one must not get in).
+                    if !isOffload, verifyFrame(frame, family: .whoop5).ok {
+                        RepCounterLive.shared.ingest(frame: frame)
+                        collector?.recordLiveImu(frame)
+                    }
                     if isOffload {
                         // Same policy as WHOOP4: historical offload frames are bulk sync traffic.
                         // Keep them out of the live UI parser during backfill and let Backfiller

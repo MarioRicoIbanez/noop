@@ -74,7 +74,7 @@ enum PuffinExperiment {
     static let spo2CandidateDisplayKey = "noopSpo2CandidateDisplay"
 
     static var spo2CandidateDisplayEnabled: Bool {
-        UserDefaults.standard.object(forKey: spo2CandidateDisplayKey) as? Bool ?? true
+        UserDefaults.standard.object(forKey: spo2CandidateDisplayKey) as? Bool ?? false
     }
 
     /// Opt-in "Personal daytime-stress baseline" (#463): score TODAY's intraday stress timeline against a
@@ -97,26 +97,35 @@ enum PuffinExperiment {
     /// HRR scores 0.00 under Edwards and about 43 under Banister; that is the difference between
     /// under-rating intermittent work and not seeing it at all.
     ///
-    /// Default OFF, and it must stay a choice rather than become the default: it re-scores every day in
+    /// Upstream default is OFF; this fork defaults it ON (see `banisterEffortEnabled`). Either way it re-scores every day in
     /// the window against a different recipe, so flipping it silently would move a headline metric's
     /// whole history. Each method maps a theoretical maximum day to exactly 100 via its own log
     /// denominator (`StrainScorer.logMapDenominator`), so the two are on the same axis and switching does
     /// not rescale the axis under the user. Mirrors the Android `NoopPrefs.KEY_BANISTER_EFFORT`.
     static let banisterEffortKey = "noopBanisterEffort"
 
-    static var banisterEffortEnabled: Bool { UserDefaults.standard.bool(forKey: banisterEffortKey) }
+    /// Fork default: ON when never set. Banister follows the heart-rate curve itself instead of zone
+    /// buckets; an explicit choice in Settings still wins.
+    static var banisterEffortEnabled: Bool {
+        UserDefaults.standard.object(forKey: banisterEffortKey) as? Bool ?? true
+    }
 
     /// The TRIMP recipe every Effort computation on this device should use.
     static var effortMethod: StrainScorer.Method { banisterEffortEnabled ? .banister : .edwards }
 
     /// Opt-in "Continuous HRV capture": hold the dense realtime HR stream armed even with no Live screen
     /// open, so the strap banks beat-to-beat R-R intervals 24/7 for far better overnight HRV/recovery/
-    /// sleep (vs the sparse history offload). Uses more battery (continuous HR streaming). Default OFF;
+    /// sleep (vs the sparse history offload). Uses more battery (continuous HR streaming). Fork default ON;
     /// applied on launch + each (re)bond and driven by `BLEManager.setKeepRealtimeForData(_:)`. Mirrors
     /// the Android `NoopPrefs.KEY_CONTINUOUS_HRV`. Works on WHOOP 4 and 5/MG (both emit 0x2A37 R-R).
     static let keepRealtimeForDataKey = "noopContinuousHrv"
 
-    static var keepRealtimeForDataEnabled: Bool { UserDefaults.standard.bool(forKey: keepRealtimeForDataKey) }
+    /// Fork default: ON when never set, so overnight HRV comes from beat-to-beat data without a trip to
+    /// Settings. With `continuousHrvOvernightOnlyEnabled` (also ON when never set) that means the
+    /// nightly window only, not 24/7. An explicit choice in Settings still wins.
+    static var keepRealtimeForDataEnabled: Bool {
+        UserDefaults.standard.object(forKey: keepRealtimeForDataKey) as? Bool ?? true
+    }
 
     /// Opt-in "Overnight only" refinement of Continuous HRV capture (#927): arm the dense realtime stream
     /// only inside the nightly window (the reused quiet-hours window convention: minutes since local
@@ -163,11 +172,19 @@ enum PuffinExperiment {
     /// Twin of the Android `NoopPrefs.migrateContinuousHrvOvernightDefault`.
     static func migrateContinuousHrvOvernightDefault() {
         let defaults = UserDefaults.standard
+        // Fork: decide once per install. With Continuous HRV defaulting ON, turning it OFF creates the
+        // base key, and a per-launch check would then pin overnight-only OFF, so turning capture back
+        // on would arm it 24/7.
+        guard !defaults.bool(forKey: continuousHrvOvernightMigratedKey) else { return }
+        defaults.set(true, forKey: continuousHrvOvernightMigratedKey)
         guard shouldPinLegacyOvernightDefault(
             hasOvernightChoice: defaults.object(forKey: continuousHrvOvernightOnlyKey) != nil,
             hasUsedContinuousHrv: defaults.object(forKey: keepRealtimeForDataKey) != nil) else { return }
         defaults.set(false, forKey: continuousHrvOvernightOnlyKey)
     }
+
+    /// Set once `migrateContinuousHrvOvernightDefault` has decided for this install.
+    static let continuousHrvOvernightMigratedKey = "noopContinuousHrvOvernightMigrated"
 
     /// The migration's decision, lifted out so it is testable without touching `UserDefaults`. Twin of
     /// the Android `NoopPrefs.shouldPinLegacyOvernightDefault`.

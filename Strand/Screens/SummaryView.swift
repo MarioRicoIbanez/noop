@@ -419,7 +419,9 @@ struct VitalRangeTrack: View {
 struct SummaryView: View {
     @EnvironmentObject private var repo: Repository
     @EnvironmentObject private var router: NavRouter
-    @EnvironmentObject private var profile: ProfileStore
+    /// For pull-to-sync. BLEManager publishes only connection state, never the heart rate, so observing
+    /// it does not redraw the screen every second.
+    @EnvironmentObject private var ble: BLEManager
     @State private var oxygenEstimate: [String: Double] = [:]
 
     var body: some View {
@@ -427,8 +429,13 @@ struct SummaryView: View {
         let latest = days.last
         let vitals = SummaryVitals.build(days: days, oxygenEstimate: oxygenEstimate)
 
-        ScreenScaffold(title: nil, onRefresh: { await repo.refresh() }) {
-            header
+        ScreenScaffold(title: nil, onRefresh: {
+            // A pull asks the strap for its stored history, not just a reload. syncNow() is gated on the
+            // link itself, so a pull while disconnected or mid-sync only reloads.
+            if ble.state.historyReady { ble.syncNow() }
+            await repo.refresh()
+        }) {
+            header(latestDay: latest?.day)
             SummaryLiveCard()
                 .staggeredAppear(index: 0)
             recoveryCard(latest: latest, vitals: vitals)
@@ -443,11 +450,6 @@ struct SummaryView: View {
             }
             .buttonStyle(LiquidPressStyle())
             .staggeredAppear(index: 3)
-            NavigationLink(value: TabRoute.bodyAge) {
-                bodyAgeCard(SummaryBodyAge.estimate(days: days, sleeps: repo.sleeps, age: profile.age))
-            }
-            .buttonStyle(LiquidPressStyle())
-            .staggeredAppear(index: 4)
         }
         .task(id: repo.refreshSeq) {
             oxygenEstimate = await SummaryVitals.loadOxygenEstimate(repo)
@@ -456,15 +458,24 @@ struct SummaryView: View {
 
     // MARK: Header
 
-    private var header: some View {
+    /// The date line names the day the numbers belong to. When the newest day is not today it says so,
+    /// in the warning colour, instead of putting today's date over yesterday's figures.
+    private func header(latestDay: String?) -> some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
-                    .font(.system(size: 13))
-                    .foregroundStyle(SummaryStyle.secondary)
+                if let stale = Self.staleDayText(latestDay) {
+                    Text("Last data \(stale)")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(SummaryStyle.warn)
+                } else {
+                    Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide))
+                        .font(.system(size: 13))
+                        .foregroundStyle(SummaryStyle.secondary)
+                }
                 Text("Summary")
                     .font(.system(size: 31, weight: .medium))
                     .foregroundStyle(SummaryStyle.primary)
+                SummarySyncLine()
             }
             Spacer()
             Button {
@@ -480,6 +491,18 @@ struct SummaryView: View {
             .accessibilityLabel(Text("Devices"))
         }
         .padding(.bottom, 4)
+    }
+
+    /// Nil when `day` (YYYY-MM-DD) is today; otherwise the day written out for the date line.
+    static func staleDayText(_ day: String?, now: Date = Date()) -> String? {
+        let parser = DateFormatter()
+        parser.calendar = Calendar(identifier: .gregorian)
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = .current
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let day, let date = parser.date(from: day) else { return nil }
+        if Calendar.current.isDate(date, inSameDayAs: now) { return nil }
+        return date.formatted(.dateTime.weekday(.wide).day().month(.wide))
     }
 
     // MARK: Recovery
@@ -672,6 +695,27 @@ struct SummaryView: View {
 
 // MARK: - Live card
 
+/// One line under the header: syncing now, or how long ago the strap's history last came in. Its own
+/// view so the once-a-second live updates redraw only this line.
+struct SummarySyncLine: View {
+    @EnvironmentObject private var live: LiveState
+
+    var body: some View {
+        Group {
+            if live.backfilling {
+                Text("Syncing…")
+            } else if let at = live.lastSyncedAt {
+                Text("Synced \(Date(timeIntervalSince1970: at).formatted(.relative(presentation: .named)))")
+            } else {
+                Text("Not synced yet")
+            }
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(SummaryStyle.tertiary)
+        .lineLimit(1)
+    }
+}
+
 /// What the strap reads right now: pulse, a two-minute trace, battery. Its own view so the one-second
 /// updates redraw only this card.
 struct SummaryLiveCard: View {
@@ -792,34 +836,7 @@ enum SummaryBodyAge {
     }
 }
 
-extension SummaryView {
-    func bodyAgeCard(_ result: BiologicalAge.Result?) -> some View {
-        SummaryCard(symbol: "hourglass", title: "Body age", trailing: "Last 30 days", showsChevron: true) {
-            if let result {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(result.age.formatted(.number.precision(.fractionLength(1))))
-                        .font(SummaryStyle.number(38))
-                        .tracking(-1.1)
-                        .foregroundStyle(SummaryStyle.primary)
-                    Text("\(SummaryBodyAge.yearsText(result.deltaYears)) years against your real age")
-                        .font(.system(size: 13))
-                        .foregroundStyle(SummaryStyle.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.top, 8)
-            } else {
-                Text("Appears after a week of steps, pulse and sleep.")
-                    .font(.system(size: 15))
-                    .foregroundStyle(SummaryStyle.secondary)
-                    .padding(.top, 8)
-            }
-        }
-        .contentShape(Rectangle())
-    }
-}
-
-/// Pushed from the Summary body-age card: what each habit adds or removes, and where the numbers
-/// come from.
+/// Pushed from the More tab: what each habit adds or removes, and where the numbers come from.
 struct BodyAgeDetailView: View {
     @EnvironmentObject private var repo: Repository
     @EnvironmentObject private var profile: ProfileStore

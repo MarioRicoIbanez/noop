@@ -482,6 +482,7 @@ struct RootTabView: View {
             ScreenScaffold(title: "More", subtitle: "Everything else, one tap away",
                            onRefresh: { await repo.refresh() },
                            topBackground: liquidScaffoldSky()) {
+                // The screens used most days stay in view; the rest wait in one fold below.
                 moreSection("Your body", tint: SummaryStyle.heart) {
                     MoreRow("Health", "heart.text.square.fill", .health,
                             caption: "Vital signs and long-term markers")
@@ -489,66 +490,74 @@ struct RootTabView: View {
                             caption: "Last night against your usual range")
                     MoreRow("Stress", "bolt.heart.fill", .stress,
                             caption: "How loaded your body is through the day")
-                    MoreRow("Body age", "figure.walk", .bodyAge,
-                            caption: "What your habits say about your age")
-                    MoreRow("Rhythm", "waveform.path", .rhythm,
-                            caption: "Checks the night's heartbeat for irregular beats")
+                    MoreRow("Breathe", "wind", .breathe,
+                            caption: "Guided breathing paced by the strap")
                 }
                 moreSection("Train", tint: SummaryStyle.activity) {
                     MoreRow("Rep counter", "repeat", .repCounter,
                             caption: "Counts your sets from wrist motion")
                     MoreRow("Lift Log", "dumbbell.fill", .liftLog,
                             caption: "Weights, sets and reps you write down")
-                    MoreRow("Intervals", "timer", .intervals,
-                            caption: "Timer for work and rest rounds")
-                    MoreRow("Breathe", "wind", .breathe,
-                            caption: "Guided breathing paced by the strap")
-                }
-                moreSection("Understand") {
-                    if coachEnabled {
-                        MoreRow("Coach", "sparkles", .coach, caption: "Ask questions about your data")
-                    }
-                    MoreRow("What Moves You", "wand.and.sparkles", .insightsHub,
-                            caption: "Which habits change your recovery")
-                    MoreRow("Explore", "square.grid.2x2.fill", .explore,
-                            caption: "Every signal, charted over time")
-                    MoreRow("Compare", "rectangle.split.2x1.fill", .compare,
-                            caption: "Two signals on one chart")
-                    MoreRow("Lab Book", "books.vertical.fill", .labBook,
-                            caption: "Blood tests and health records you keep")
-                    MoreRow("Intelligence", "brain.head.profile", .intelligence,
-                            caption: "How each day's scores were calculated")
                 }
                 moreSection("Strap", tint: SummaryStyle.vitals) {
                     MoreRow("Live", "dot.radiowaves.left.and.right", .live,
                             caption: "Connection, live readings and sync")
                     MoreRow("Alarms", "alarm.fill", .alarms,
                             caption: "Wake up with a buzz on your wrist")
-                    MoreRow("Automations", "wand.and.stars", .automations,
-                            caption: "Double tap the strap to run a shortcut")
-                    MoreRow("Power saving", "battery.25", .powerSaving,
-                            caption: "Make the strap's battery last longer")
-                    MoreRow("NOOP Limitations", "list.bullet.rectangle", .noopLimitations,
-                            caption: "What this strap can and cannot read")
-                }
-                moreSection("Data", tint: StrandPalette.textSecondary) {
-                    MoreRow("Data Sources", "externaldrive.fill", .dataSources,
-                            caption: "Import from Apple Health or WHOOP")
-                    MoreRow("Apple Health", "heart.fill", .appleHealth,
-                            caption: "Everything you imported from Health")
-                    MoreRow("Your Data, Fused", "square.stack.3d.up.fill", .fusedRecord,
-                            caption: "Which source each number comes from")
-                    MoreRow("Backup & Sync", "externaldrive.fill.badge.icloud", .backupSync,
-                            caption: "Save or restore a copy of your data")
-                    MoreRow("Shortcuts Export", "square.and.arrow.up.fill", .shortcutsExport,
-                            caption: "Send your numbers to Shortcuts")
-                    MoreRow("Siri & Shortcuts", "mic.fill", .siriShortcuts,
-                            caption: "Ask Siri for your scores")
                 }
                 moreSection("App", tint: StrandPalette.textSecondary) {
                     MoreRow("Settings", "gearshape.fill", .settings, caption: "Profile, units and appearance")
-                    MoreRow("Test Centre", "stethoscope", .testCentre,
-                            caption: "Diagnostics for when something fails")
+                }
+                FoldSection(symbol: "square.grid.2x2", title: "Everything else",
+                            caption: "Screens you open less often", accent: StrandPalette.textSecondary,
+                            storageKey: "more.everythingElse") {
+                    moreSection("Body and training", tint: SummaryStyle.heart) {
+                        MoreRow("Body age", "figure.walk", .bodyAge,
+                                caption: "What your habits say about your age")
+                        MoreRow("Rhythm", "waveform.path", .rhythm,
+                                caption: "Checks the night's heartbeat for irregular beats")
+                        MoreRow("Intervals", "timer", .intervals,
+                                caption: "Timer for work and rest rounds")
+                    }
+                    moreSection("Understand") {
+                        if coachEnabled {
+                            MoreRow("Coach", "sparkles", .coach, caption: "Ask questions about your data")
+                        }
+                        MoreRow("What Moves You", "wand.and.sparkles", .insightsHub,
+                                caption: "Which habits change your recovery")
+                        MoreRow("Explore", "square.grid.2x2.fill", .explore,
+                                caption: "Every signal, charted over time")
+                        MoreRow("Compare", "rectangle.split.2x1.fill", .compare,
+                                caption: "Two signals on one chart")
+                        MoreRow("Lab Book", "books.vertical.fill", .labBook,
+                                caption: "Blood tests and health records you keep")
+                        MoreRow("Intelligence", "brain.head.profile", .intelligence,
+                                caption: "How each day's scores were calculated")
+                    }
+                    moreSection("Strap tools", tint: SummaryStyle.vitals) {
+                        MoreRow("Automations", "wand.and.stars", .automations,
+                                caption: "Double tap the strap to run a shortcut")
+                        MoreRow("Power saving", "battery.25", .powerSaving,
+                                caption: "Make the strap's battery last longer")
+                        MoreRow("NOOP Limitations", "list.bullet.rectangle", .noopLimitations,
+                                caption: "What this strap can and cannot read")
+                        MoreRow("Test Centre", "stethoscope", .testCentre,
+                                caption: "Diagnostics for when something fails")
+                    }
+                    moreSection("Data", tint: StrandPalette.textSecondary) {
+                        MoreRow("Data Sources", "externaldrive.fill", .dataSources,
+                                caption: "Import from Apple Health or WHOOP")
+                        MoreRow("Apple Health", "heart.fill", .appleHealth,
+                                caption: "Everything you imported from Health")
+                        MoreRow("Your Data, Fused", "square.stack.3d.up.fill", .fusedRecord,
+                                caption: "Which source each number comes from")
+                        MoreRow("Backup & Sync", "externaldrive.fill.badge.icloud", .backupSync,
+                                caption: "Save or restore a copy of your data")
+                        MoreRow("Shortcuts Export", "square.and.arrow.up.fill", .shortcutsExport,
+                                caption: "Send your numbers to Shortcuts")
+                        MoreRow("Siri & Shortcuts", "mic.fill", .siriShortcuts,
+                                caption: "Ask Siri for your scores")
+                    }
                 }
             }
             // The rows push MoreDestination VALUES so a re-tap of the More tab can pop them off the
@@ -570,8 +579,7 @@ struct RootTabView: View {
         .tabItem { Label("More", systemImage: "ellipsis") }
     }
 
-    /// One titled group in the More index: a plain heading over a card of rows. Always open, so every
-    /// destination is visible without unfolding anything.
+    /// One titled group in the More index: a plain heading over a grid of tiles.
     @ViewBuilder
     private func moreSection<Rows: View>(_ title: String, tint: Color = StrandPalette.accent,
                                          @ViewBuilder rows: @escaping () -> Rows) -> some View {
@@ -588,7 +596,7 @@ struct RootTabView: View {
             }
             .environment(\.moreRowTint, tint)
         }
-        .staggeredAppear(index: ["Your body": 0, "Train": 1, "Understand": 2, "Strap": 3, "Data": 4, "App": 5][title] ?? 0)
+        .staggeredAppear(index: ["Your body": 0, "Train": 1, "Strap": 2, "App": 3][title] ?? 0)
     }
 }
 
